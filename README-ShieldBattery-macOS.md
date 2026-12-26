@@ -63,13 +63,31 @@ bash install-shieldbattery-macos.sh --installer "$HOME/Downloads/ShieldBattery-s
 
 The critical innovation is step 3: the patched Mac driver and DXMT runtime can display browser-based interfaces that otherwise appear blank because the GPU process draws into a different process's window. The cloned bottle keeps this alternative configuration separate from the normal Battle.net bottle.
 
-Use the exact launch command printed at completion. The default is:
+### Launch ShieldBattery
+
+Choose **y** at the ShieldBattery shortcut prompt to create **ShieldBattery.command** on the Desktop. Double-click it to open Terminal and start ShieldBattery. Keep the Terminal window open while playing. Rerun setup to add the shortcut later. The shortcut uses the launcher selected during setup, including alternate names. Existing Desktop files are preserved. If Desktop access is denied or the name is taken, use the printed Terminal command.
+
+The default Terminal command is:
 
 ```bash
 ~/bin/shieldbattery
 ```
 
 Sign in to ShieldBattery, confirm the game is detected, and queue for a test match. A successful installation is not proof of multiplayer compatibility; completing a match is the final test.
+
+### Launch regular Battle.net
+
+Run `~/bin/battlenet` or double-click **Battle.net.command** if you accepted the second shortcut prompt. Use the printed path if a launcher name was taken. This runs `soju battlenet` in the original Windows bottle. Use its library to install or launch games such as StarCraft II. Compatibility varies by game. StarCraft II has not been verified.
+
+The original bottle and ShieldBattery clone have separate installation records. Later game installs and updates do not automatically carry over. Setup skips the Battle.net launcher if the original installation is unavailable.
+
+### Shortcut icons
+
+Setup reads the icon from each installed Windows executable and applies it to the corresponding Desktop shortcut using macOS Finder metadata. No separate icon downloads are needed. If extraction fails, the shortcut remains usable. Rerun setup and accept the shortcut prompts to add icons to matching Desktop shortcuts. Existing custom icons are preserved.
+
+### Move the shortcuts
+
+Move either `.command` file to `~/Applications` for personal use or `/Applications` with appropriate permissions. Keep the launchers in `~/bin`. The shortcuts use the current user's home directory. Moving them does not install the games for other accounts. Decline the corresponding shortcut prompt on later runs to avoid another Desktop copy.
 
 You can rerun the installer script to resume setup. It preserves existing bottles and launchers, and skips ShieldBattery installation if it already finds the installed executable. It is **not** an automatic ShieldBattery updater. To update an existing client, use ShieldBattery's own update mechanism where available. The original working Battle.net bottle should remain available through `soju battlenet`.
 

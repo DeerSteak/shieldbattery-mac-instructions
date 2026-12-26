@@ -5,7 +5,10 @@ Unofficial guided setup for Windows ShieldBattery and StarCraft: Remastered usin
 1. Download and extract the repository ZIP. Open Terminal in the extracted folder.
 2. Run `/bin/bash install-shieldbattery-macos.sh` as your normal user.
 3. Follow the prompts for prerequisites, Battle.net, StarCraft and the [official Windows ShieldBattery installer](https://shieldbattery.net/).
-4. Run the launcher command printed at completion and verify a match.
+4. Choose **y** for each Desktop shortcut you want. Double-click **ShieldBattery.command** for ShieldBattery or **Battle.net.command** for regular Windows Battle.net. The default Terminal commands are `~/bin/shieldbattery` and `~/bin/battlenet`.
+5. Sign in and verify a match.
+
+Setup copies each shortcut icon from its installed Windows application when available. Move either shortcut to `~/Applications` or `/Applications` if desired. Keep the launchers in `~/bin`. Battle.net uses the original Soju bottle when available. StarCraft II compatibility is unverified.
 
 See the [setup and recovery guide](README-ShieldBattery-macOS.md) for prerequisites, existing installations, manual setup and testing limits.
 

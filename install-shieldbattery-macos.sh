@@ -16,7 +16,7 @@ Guides you through:
   3. Creating Soju's patched Wine/DXMT runtime
   4. Cloning the working Battle.net bottle
   5. Installing ShieldBattery from its official Windows installer
-  6. Creating ~/bin/shieldbattery
+  6. Creating ~/bin/shieldbattery, ~/bin/battlenet and optional Desktop shortcuts
 
 Offers to install Homebrew from https://brew.sh/ if needed.
 Download the Windows ShieldBattery installer from https://shieldbattery.net/.
@@ -333,12 +333,144 @@ else
     APP_EXE="$(find_shieldbattery)" || fail 'ShieldBattery was not found in the default location. Check the installation and rerun.'
 fi
 
-step '6/6 — Create the reusable launcher'
+step '6/6 — Create reusable launchers'
 mkdir -p "$HOME/bin"
-TEMP_LAUNCHER="$(mktemp "$HOME/bin/.shieldbattery.XXXXXX")"
-trap 'unlink "$TEMP_LAUNCHER"' EXIT
+install_launcher() (
+    local LAUNCHER="$1" path TEMP_LAUNCHER
+    TEMP_LAUNCHER="$(mktemp "$HOME/bin/.shieldbattery.XXXXXX")" || exit 1
+    trap 'unlink "$TEMP_LAUNCHER"' EXIT
+    cat > "$TEMP_LAUNCHER" || exit 1
+    /bin/bash -n "$TEMP_LAUNCHER" || exit 1
+    chmod 755 "$TEMP_LAUNCHER" || exit 1
+    for path in "$LAUNCHER" "$LAUNCHER-soju" "$LAUNCHER-soju-2"; do
+        if [ -f "$path" ] && [ ! -L "$path" ] && [ -x "$path" ] && cmp -s "$TEMP_LAUNCHER" "$path"; then
+            break
+        fi
+        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+            ln -h "$TEMP_LAUNCHER" "$path" || fail "Cannot create $path"
+            break
+        fi
+        printf 'Preserving existing path: %s\n' "$path" >&2
+        path=""
+    done
+    [ -n "$path" ] || fail 'Launcher names are in use. Move one aside and rerun.'
+    printf '%s\n' "$path"
+)
+
+# Keep the installer standalone. Read PE resources without running the Windows app.
+set_shortcut_icon() (
+    local exe="$1" shortcut="$2" dir
+    dir="$(mktemp -d)" || return 1
+    trap 'rm -f "$dir/app.ico"; rmdir "$dir"' EXIT
+    /usr/bin/python3 - "$exe" "$dir/app.ico" <<'PYICON' || return 1
+import mmap
+import struct
+import sys
+
+def read(fmt, offset):
+    return struct.unpack_from("<" + fmt, data, offset)
+
+def offset_for(rva):
+    for start, size, raw in sections:
+        if start <= rva < start + size:
+            return raw + rva - start
+    raise ValueError("unmapped resource")
+
+def entries(relative):
+    pos = base + relative
+    count = sum(read("HH", pos + 12))
+    return dict(read("II", pos + 16 + i * 8) for i in range(count))
+
+def children(link):
+    if not link & 0x80000000:
+        raise ValueError("expected resource directory")
+    return entries(link & 0x7fffffff)
+
+def resource(link):
+    # Use the first available language for this icon.
+    leaf = next(iter(children(link).values()))
+    rva, size = read("II", base + leaf)
+    start = offset_for(rva)
+    if not 0 < size <= 4194304 or start + size > len(data):
+        raise ValueError("invalid icon size")
+    return data[start:start + size]
+
+with open(sys.argv[1], "rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as data:
+    pe, = read("I", 60)
+    if data[pe:pe+4] != b"PE\0\0":
+        raise ValueError("missing PE signature")
+    count, = read("H", pe + 6)
+    optional_size, = read("H", pe + 20)
+    optional = pe + 24
+    magic, = read("H", optional)
+    directories = optional + {0x10b: 96, 0x20b: 112}[magic]
+    sections = [read("III", optional + optional_size + i * 40 + 12) for i in range(count)]
+    base = offset_for(read("I", directories + 16)[0])
+    root = entries(0)
+    icons = children(root[3])  # RT_ICON
+    group = resource(next(iter(children(root[14]).values())))  # RT_GROUP_ICON
+    reserved, kind, count = struct.unpack_from("<HHH", group)
+    if reserved or kind != 1 or not 1 <= count <= 128:
+        raise ValueError("invalid icon group")
+    # ICO directory entries replace resource IDs with file offsets.
+    with open(sys.argv[2], "wb") as output:
+        output.write(group[:6])
+        cursor = 6 + count * 16
+        for i in range(count):
+            pos = 6 + i * 14
+            ident, = struct.unpack_from("<H", group, pos + 12)
+            image = resource(icons[ident])
+            output.seek(6 + i * 16)
+            output.write(group[pos:pos+8] + struct.pack("<II", len(image), cursor))
+            output.seek(cursor)
+            output.write(image)
+            cursor += len(image)
+PYICON
+    /usr/bin/osascript -l JavaScript - "$dir/app.ico" "$shortcut" <<'JXA'
+ObjC.import('AppKit')
+function run(args) {
+    const image = $.NSImage.alloc.initWithContentsOfFile(args[0])
+    if (!image.isValid || !$.NSWorkspace.sharedWorkspace.setIconForFileOptions(image, args[1], 0))
+        throw Error('Cannot set Finder icon')
+}
+JXA
+)
+
+create_shortcut() (
+    local shortcut="$HOME/Desktop/$1.command" path="$2" temp
+    temp="$(mktemp "$HOME/Desktop/.shieldbattery.XXXXXX")" || return 1
+    trap 'unlink "$temp"' EXIT
+    printf '#!/bin/bash\nexec "$HOME/bin/%s" "$@"\n' "${path##*/}" > "$temp" || return 1
+    chmod 700 "$temp" || return 1
+    if [ -e "$shortcut" ] || [ -L "$shortcut" ]; then
+        [ -f "$shortcut" ] && [ ! -L "$shortcut" ] && [ -x "$shortcut" ] &&
+            cmp -s "$temp" "$shortcut" || return 1
+    else
+        ln -h "$temp" "$shortcut" || return 1
+    fi
+    # Remove the hidden staging name before Finder attaches icon metadata.
+    unlink "$temp" || return 1
+    trap - EXIT
+    # A resource fork can hold a user-assigned Finder icon.
+    if ! /usr/bin/xattr "$shortcut" | grep -qx com.apple.ResourceFork &&
+       ! set_shortcut_icon "$3" "$shortcut" 2>/dev/null; then
+        printf 'Could not apply the %s icon. The shortcut still works.\n' "$1" >&2
+    fi
+    chflags nohidden "$shortcut" || return 1
+)
+
+offer_shortcut() {
+    if confirm "Create a double-clickable $1.command shortcut on the Desktop?"; then
+        if create_shortcut "$1" "$2" "$3"; then
+            printf 'Double-click %s.command to launch via Terminal.\n' "$1"
+        else
+            printf 'Shortcut unavailable. Check Desktop permissions or an existing %s.command. Existing files were preserved.\n' "$1" >&2
+        fi
+    fi
+}
+
 APP_REL="${APP_EXE#"$TARGET/"}"
-{
+path="$(install_launcher "$LAUNCHER" < <(
     cat <<'LAUNCH'
 #!/bin/bash
 set -e
@@ -360,21 +492,41 @@ APP_EXE="$WINEPREFIX/$APP_REL"
 cd "$(dirname "$APP_EXE")"
 exec "$ENGINE/bin/wine" "$APP_EXE" "$@"
 LAUNCH
-} > "$TEMP_LAUNCHER"
-/bin/bash -n "$TEMP_LAUNCHER"
-chmod 755 "$TEMP_LAUNCHER"
-for path in "$LAUNCHER" "$LAUNCHER-soju" "$LAUNCHER-soju-2"; do
-    if [ -f "$path" ] && [ ! -L "$path" ] && [ -x "$path" ] && cmp -s "$TEMP_LAUNCHER" "$path"; then
-        break
+))"
+offer_shortcut ShieldBattery "$path" "$APP_EXE"
+
+# The normal Soju launcher selects the original bottle and its game settings.
+battle_path=""
+if [ -s "$ORIGINAL/$BN_REL" ] && [ -x "$CX_ENGINE/bin/wine" ]; then
+    if [ -z "${SOJU:-}" ]; then
+        SOJU=/opt/homebrew/opt/soju/bin/soju
+        if [ ! -x "$SOJU" ] && command -v brew >/dev/null; then
+            SOJU="$(brew --prefix)/opt/soju/bin/soju"
+        fi
     fi
-    if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-        ln -h "$TEMP_LAUNCHER" "$path" || fail "Cannot create $path"
-        break
+    if [ -x "$SOJU" ] && [ -f "${SOJU%/bin/soju}/libexec/scripts/launcher-engine.sh" ]; then
+        if battle_path="$(install_launcher "$HOME/bin/battlenet" < <(
+            printf '#!/bin/bash\nset -e\nSOJU=%q\n' "$SOJU"
+            cat <<'BATTLE'
+export SOJU_BASE="$HOME/.battlenet-macos"
+export PATH="${SOJU%/opt/soju/bin/soju}/bin:$PATH"
+unset ENGINE WINEPREFIX SOJU_CX_ENGINE SOJU_PLATFORMS DYLD_FALLBACK_LIBRARY_PATH
+unset CX_ACTIVE_GRAPHICS_BACKEND CX_GRAPHICS_BACKEND WINEDLLOVERRIDES
+[ -x "$SOJU" ] || { echo "Soju is missing. Rerun setup." >&2; exit 1; }
+[ -s "$SOJU_BASE/bottle/drive_c/Program Files (x86)/Battle.net/Battle.net.exe" ] ||
+    { echo "Original Battle.net bottle missing. Run soju install." >&2; exit 1; }
+exec "$SOJU" battlenet
+BATTLE
+        ))"; then
+            offer_shortcut Battle.net "$battle_path" "$ORIGINAL/$BN_REL"
+        fi
     fi
-    printf 'Preserving existing path: %s\n' "$path"
-    path=""
-done
-[ -n "$path" ] || fail 'Launcher names are in use. Move one aside and rerun.'
+fi
+if [ -z "$battle_path" ]; then
+    printf 'Battle.net launcher skipped. Check Soju, the original bottle and launcher names.\n' >&2
+else
+    printf 'Launch regular Battle.net with: %q\n' "$battle_path"
+fi
 
 printf '\nSetup complete. No multiplayer test was performed by this script.\n'
 printf 'Launch ShieldBattery with: %q\n' "$path"

@@ -30,7 +30,7 @@ cat > mock/soju <<'END'
 set -eu
 [ -z "${ENGINE:-}" ]
 b="$SOJU_BASE/bottle"
-c="$SOJU_CX_ENGINE"
+c="${SOJU_CX_ENGINE:-$SOJU_BASE/cx26-engine}"
 case "$1" in
     install)
         [ "$SOJU_PLATFORMS" = battlenet ]
@@ -47,6 +47,8 @@ case "$1" in
         echo reg > "$b/system.reg"
         echo bn > "$b/drive_c/Program Files (x86)/Battle.net/Battle.net.exe" ;;
     battlenet)
+        [ -z "${WINEPREFIX:-}" ]
+        echo "$b" >> "$HOME/battle-log"
         game="$b/drive_c/Program Files (x86)/StarCraft/x86_64"
         db="$b/drive_c/ProgramData/Battle.net/Agent"
         mkdir -p "$game" "$db"
@@ -77,19 +79,34 @@ fi
 END
 for tool in xcrun python3 xcode-select; do ln -s /usr/bin/true "mock/$tool"; done
 chmod +x mock/{curl,homebrew,soju,wine}
+mkdir "$HOME/Desktop"
 echo keep > "$HOME/bin/shieldbattery"
 echo exe > "$HOME/Downloads/ShieldBattery-setup-12.9.0.exe"
 echo exe > 'ShieldBattery-setup-12.10.0 (1).EXE'
-printf 'y\ny\ny\ny\ny\n\ny\nn\ny\ny\n\n' | /bin/bash install
+printf 'y\ny\ny\ny\ny\n\ny\nn\ny\ny\n\ny\ny\n' | /bin/bash install
 grep -qx keep "$HOME/bin/shieldbattery"
 base="$HOME/.battlenet-macos"
 target="$base/shieldbattery-bottle"
+# Both shortcuts must remain visible even when the mock EXEs lack icons.
+for file in "$HOME/Desktop/"{ShieldBattery,Battle.net}.command; do
+    [ -x "$file" ]
+    [[ "$(stat -f %Sf "$file")" != *hidden* ]]
+done
+mkdir "$HOME/Applications"
+mv "$HOME/Desktop/"*.command "$HOME/Applications/"
+WINEPREFIX="$target" "$HOME/Applications/Battle.net.command"
+[ "$(grep -Fxc "$base/bottle" "$HOME/battle-log")" -eq 2 ]
+"$HOME/Applications/ShieldBattery.command"
 mv "$base/bottle" "$base/saved"
 mv "$testbrew" "$root/saved-brew"
-printf 'y\ny\n' | /bin/bash install
+printf 'y\ny\ny\n' | /bin/bash install
 [ ! -e "$HOME/bin/shieldbattery-soju-2" ]
-[ "$(wc -l < "$HOME/log")" -eq 2 ]
-"$HOME/bin/shieldbattery-soju"
+[ "$(wc -l < "$HOME/log")" -eq 3 ]
+shortcut="$HOME/Desktop/ShieldBattery.command"
+"$shortcut"
+echo keep > "$shortcut"
+printf 'y\ny\ny\n' | /bin/bash install
+grep -qx keep "$shortcut"
 grep -q 'Test User/.*ShieldBattery.exe' "$HOME/log"
 cp -R "$target/drive_c/users/Test User" "$target/drive_c/users/Other"
 if printf 'y\ny\n' | /bin/bash install >error 2>&1; then exit 1; fi
