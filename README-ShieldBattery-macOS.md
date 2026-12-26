@@ -25,7 +25,7 @@ New users can use [`install-shieldbattery-macos.sh`](./install-shieldbattery-mac
 ### Before you start
 
 1. Use an Apple Silicon Mac (M1 or newer) with a native Terminal session, not a Terminal running under Rosetta.
-2. Install [Homebrew](https://brew.sh/) if it is not already installed. The script checks for Homebrew but does not install Homebrew itself.
+2. Use a normal user account with access to administrator approval, internet, space for the game and a possible full copy, and Battle.net and ShieldBattery accounts. The script offers to run the [official Homebrew installer](https://brew.sh/) when native Homebrew is missing. Follow its prompts and shell setup instructions. If Apple Command Line Tools open a separate installer, finish it and rerun the script. See [Homebrew prerequisites](https://docs.brew.sh/Installation).
 3. Download the Windows ShieldBattery installer from [shieldbattery.net](https://shieldbattery.net/) to your Downloads folder. You can also do this when the script prompts you. The script does not download or install an unverified copy from a third-party source.
 4. Download the Bash script from this repository (open the script on GitHub, select **Raw** or **Download raw file**, and save it as `install-shieldbattery-macos.sh`). Alternatively, download the repository as a ZIP and extract it.
 
@@ -54,16 +54,16 @@ bash install-shieldbattery-macos.sh --installer "$HOME/Downloads/ShieldBattery-s
 
 | Step | What happens |
 | --- | --- |
-| 1. Soju setup | Checks Homebrew, installs Soju if needed, and runs the Soju installer for Battle.net, Wine, Rosetta and Apple GPTK as needed. Select Battle.net and follow the prompts. |
+| 1. Soju setup | Checks Homebrew, installs Soju if needed, and runs the Soju installer for Battle.net, Wine, Rosetta and Apple GPTK as needed. Battle.net is preselected. Follow the prompts. |
 | 2. StarCraft | Opens the Windows Battle.net client if necessary. Sign in, install StarCraft: Remastered, play a test game, then fully quit StarCraft and Battle.net. |
 | 3. Patched runtime | Uses Soju's `launcher-engine.sh` helper to obtain and prepare its prebuilt patched Wine Mac driver and DXMT components. |
 | 4. Separate bottle | Clones the working Battle.net bottle, including the game and its installation database, without overwriting an existing ShieldBattery bottle. |
 | 5. ShieldBattery | Updates the cloned Wine prefix, selects the latest local versioned installer, and runs it after confirmation. Complete the installer using its default location. |
-| 6. Launcher | Creates `~/bin/shieldbattery`, unless a file with that name already exists. |
+| 6. Launcher | Reuses an identical executable or creates `~/bin/shieldbattery`. Conflicts are preserved and the script tries `shieldbattery-soju` then `shieldbattery-soju-2`. |
 
 The critical innovation is step 3: the patched Mac driver and DXMT runtime can display browser-based interfaces that otherwise appear blank because the GPU process draws into a different process's window. The cloned bottle keeps this alternative configuration separate from the normal Battle.net bottle.
 
-After setup, use this command whenever you want to play:
+Use the exact launch command printed at completion. The default is:
 
 ```bash
 ~/bin/shieldbattery
@@ -72,6 +72,10 @@ After setup, use this command whenever you want to play:
 Sign in to ShieldBattery, confirm the game is detected, and queue for a test match. A successful installation is not proof of multiplayer compatibility; completing a match is the final test.
 
 You can rerun the installer script to resume setup. It preserves existing bottles and launchers, and skips ShieldBattery installation if it already finds the installed executable. It is **not** an automatic ShieldBattery updater. To update an existing client, use ShieldBattery's own update mechanism where available. The original working Battle.net bottle should remain available through `soju battlenet`.
+
+An intact ShieldBattery bottle and patched runtime can be reused without the original bottle or Homebrew. This skips runtime updates. See “After a Soju update” below. Native macOS game installs and other Wine prefixes do not satisfy the Windows game requirement.
+
+If setup stops on an unexpected path, inspect the reported location before proceeding. Back up any existing data and move conflicting files aside only after identifying them. Interrupted copies can leave hidden `.shieldbattery-clone.*` or `.shieldbattery-copy.*` folders under `~/.battlenet-macos`. These may contain sign-in data. Multiple installed clients require selecting which Wine user to keep before rerunning.
 
 The actual manual procedure was verified on the configuration listed above. The interactive script has passed Bash syntax checks and simulated installation tests, but it has not been exercised from scratch on a separate clean Mac.
 
@@ -139,7 +143,7 @@ Run this once:
 ```bash
 cd ~/.battlenet-macos
 
-test ! -e shieldbattery-bottle && cp -Rc bottle shieldbattery-bottle
+test ! -e shieldbattery-bottle && test ! -L shieldbattery-bottle && cp -Rc bottle shieldbattery-bottle
 ```
 
 On APFS, `cp -Rc` requests copy-on-write cloning, which avoids making a second full physical copy of the game initially. Wait for the copy to return to the prompt. If `shieldbattery-bottle` already exists, the command deliberately does nothing. Do not copy a new bottle on top of an existing one.
@@ -210,6 +214,9 @@ Run this once:
 ```bash
 mkdir -p ~/bin
 
+(
+set -eC
+test ! -e ~/bin/shieldbattery && test ! -L ~/bin/shieldbattery || exit 1
 cat > ~/bin/shieldbattery <<'SCRIPT'
 #!/bin/bash
 set -e
@@ -230,6 +237,7 @@ exec "$ENGINE/bin/wine" "$APP/ShieldBattery.exe" "$@"
 SCRIPT
 
 chmod +x ~/bin/shieldbattery
+)
 ```
 
 Then launch ShieldBattery whenever needed by running:

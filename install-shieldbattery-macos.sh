@@ -2,7 +2,7 @@
 # Interactive installer for ShieldBattery on Apple Silicon macOS.
 # Based on the working Soju 1.14.72 / launcher-support-v4 / ShieldBattery 12.5.5
 # configuration verified on an M5 Pro, macOS 27.3.1 (2026-12-25).
-# No sudo, Wine/DXMT compilation, or CrossOver installation is performed here.
+# Homebrew and Apple prerequisites may prompt for administrator access.
 # Compatible with the macOS system Bash (3.2+).
 set -euo pipefail
 
@@ -18,7 +18,7 @@ Guides you through:
   5. Installing ShieldBattery from its official Windows installer
   6. Creating ~/bin/shieldbattery
 
-Homebrew must be installed first: https://brew.sh/
+Offers to install Homebrew from https://brew.sh/ if needed.
 Download the Windows ShieldBattery installer from https://shieldbattery.net/.
 The newest numerically versioned ShieldBattery-setup-*.exe in Downloads or
 the current directory is selected automatically (case-insensitive).
@@ -46,6 +46,7 @@ while [ "$#" -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         --installer)
             [ "$#" -ge 2 ] || fail '--installer requires a path.'
+            [ -n "$2" ] || fail "Expected a nonempty installer path."
             INSTALLER="$2"; shift 2 ;;
         *) fail "Unknown argument: $1 (use --help)." ;;
     esac
@@ -59,6 +60,7 @@ BASE="$HOME/.battlenet-macos"
 ORIGINAL="$BASE/bottle"
 TARGET="$BASE/shieldbattery-bottle"
 CX_ENGINE="$BASE/cx26-engine"
+unset ENGINE SOJU_PLATFORMS
 ENGINE="$BASE/cx26-engine-launchers"
 LAUNCHER="$HOME/bin/shieldbattery"
 GAME_REL='drive_c/Program Files (x86)/StarCraft/x86_64/StarCraft.exe'
@@ -77,76 +79,151 @@ printf 'Existing Battle.net data is cloned; the original bottle is retained.\n'
 printf 'Unofficial setup; tested versions: Soju 1.14.72, ShieldBattery 12.5.5.\n'
 confirm 'Continue?' || exit 0
 
-step '1/6 — Prepare Homebrew, Soju and Battle.net'
-if ! command -v brew >/dev/null 2>&1 && [ -x /opt/homebrew/bin/brew ]; then
-    export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
-fi
-command -v brew >/dev/null 2>&1 || fail 'Install Homebrew from https://brew.sh/ and rerun this script.'
-if [ -z "$(brew list --versions soju 2>/dev/null || true)" ]; then
-    confirm 'Install Soju using Homebrew?' || fail 'Soju is required.'
-    brew install BCD1210/soju/soju
-fi
-SOJU_PREFIX="$(brew --prefix soju)"
-SOJU="$SOJU_PREFIX/bin/soju"
-HELPER="$SOJU_PREFIX/libexec/scripts/launcher-engine.sh"
-[ -x "$SOJU" ] || fail "Soju executable not found: $SOJU"
-[ -f "$HELPER" ] || fail 'This version of Soju does not provide launcher-engine.sh. See the README for the tested version.'
+runtime_ready() {
+    local arch dll
+    [ -s "$ENGINE/.soju-launcher-engine" ] &&
+        [ -x "$ENGINE/bin/wine" ] && [ -x "$ENGINE/bin/wineserver" ] &&
+        [ -s "$ENGINE/lib/wine/x86_64-unix/winemac.so" ] &&
+        [ -s "$ENGINE/lib/wine/x86_64-unix/winemetal.so" ] || return 1
+    for arch in x86_64 i386; do
+        for dll in d3d10core d3d11 dxgi winemetal; do
+            [ -s "$ENGINE/lib/wine/$arch-windows/$dll.dll" ] || return 1
+        done
+    done
+}
 
-if [ ! -x "$CX_ENGINE/bin/wine" ] || [ ! -f "$ORIGINAL/$BN_REL" ] ||
-   [ ! -f "$CX_ENGINE/lib/external/libd3dshared.dylib" ]; then
-    printf 'Select Battle.net in Soju\047s installer. Follow its Rosetta/GPTK prompts.\n'
-    confirm 'Run the Soju installer now?' || fail 'Complete Soju setup first.'
-    "$SOJU" install
-fi
-[ -x "$CX_ENGINE/bin/wine" ] || fail 'Soju Wine engine is missing. Run soju doctor.'
-[ -f "$ORIGINAL/$BN_REL" ] || fail 'Windows Battle.net is missing. Run soju install and select Battle.net.'
-[ -f "$CX_ENGINE/lib/external/libd3dshared.dylib" ] || fail 'Apple GPTK is missing. Complete Soju setup and run soju doctor.'
+game_ready() {
+    [ -s "$1/system.reg" ] && [ -s "$1/$GAME_REL" ] && [ -s "$1/$DB_REL" ] &&
+        [ ! -L "$1/drive_c" ] && [ "$(readlink "$1/dosdevices/c:")" = ../drive_c ]
+}
 
-step '2/6 — Install and test StarCraft: Remastered'
-if [ -f "$ORIGINAL/$GAME_REL" ] && [ -s "$ORIGINAL/$DB_REL" ]; then
-    printf 'Existing Windows StarCraft installation and Battle.net installation record found.\n'
-fi
-if [ ! -f "$ORIGINAL/$GAME_REL" ] || [ ! -s "$ORIGINAL/$DB_REL" ] ||
-   ! confirm 'Has StarCraft already been tested successfully in this Soju bottle?'; then
-    printf 'Launch Battle.net, sign in, install StarCraft: Remastered, and play a test game.\n'
-    printf 'Exit StarCraft, then fully quit Battle.net before continuing.\n'
-    confirm 'Launch Windows Battle.net now?' || fail 'Complete the game installation and rerun.'
-    if ! "$SOJU" battlenet; then
-        printf 'Battle.net returned a nonzero status; check that the game works before proceeding.\n' >&2
+gptk_ready() {
+    local f
+    [ -s "$CX_ENGINE/lib/external/libd3dshared.dylib" ] || return 1
+    for f in d3d11 d3d12 dxgi; do
+        grep -q D3DMetalDLLsBase "$CX_ENGINE/lib/wine/x86_64-windows/$f.dll" 2>/dev/null &&
+            [ -L "$CX_ENGINE/lib/wine/x86_64-unix/$f.so" ] || return 1
+    done
+}
+
+prepare_soju() {
+    local prefix bootstrap
+    if [ -x /opt/homebrew/bin/brew ]; then
+        export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
     fi
-    pause 'Finish the installation/test and quit both applications.'
+    if ! command -v brew >/dev/null || [ "$(brew --prefix)" = /usr/local ]; then
+        confirm 'Install native Homebrew from brew.sh (may request admin access and Command Line Tools)?' ||
+            fail 'Install Apple Silicon Homebrew from https://brew.sh/ and rerun.'
+        bootstrap="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || fail 'Homebrew download failed.'
+        [ -n "$bootstrap" ] || fail 'Empty Homebrew download.'
+        /bin/bash -c "$bootstrap"
+        export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+    fi
+    prefix="$(brew --prefix)" || fail 'Homebrew unavailable. Follow https://brew.sh/ and rerun.'
+    [ "$prefix" != /usr/local ] || fail 'Only Intel Homebrew found. Install native Homebrew.'
+    export PATH="$prefix/bin:$prefix/sbin:$PATH"
+    if ! xcrun --find clang >/dev/null 2>&1 || ! python3 -V >/dev/null 2>&1; then
+        xcode-select --install || true
+        fail 'Finish installing Apple Command Line Tools, verify python3 -V and xcrun --find clang, then rerun.'
+    fi
+    SOJU_PREFIX="$prefix/opt/soju"
+    if [ ! -e "$SOJU_PREFIX" ] && [ ! -L "$SOJU_PREFIX" ]; then
+        confirm 'Install Soju using Homebrew?' || fail 'Soju is required.'
+        brew install BCD1210/soju/soju
+    fi
+    SOJU="$SOJU_PREFIX/bin/soju"
+    HELPER="$SOJU_PREFIX/libexec/scripts/launcher-engine.sh"
+    [ -x "$SOJU" ] || fail "Soju executable not found: $SOJU"
+    [ -f "$HELPER" ] || fail "Unexpected or incomplete Soju at $SOJU_PREFIX. Check brew info BCD1210/soju/soju."
+}
+
+prepare_battlenet() {
+    if [ ! -x "$CX_ENGINE/bin/wine" ] || [ ! -f "$ORIGINAL/$BN_REL" ] ||
+       ! gptk_ready || ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+        printf 'Battle.net is preselected in Soju\047s installer. Follow its Rosetta/GPTK prompts.\n'
+        confirm 'Run the Soju installer now?' || fail 'Complete Soju setup first.'
+        SOJU_PLATFORMS=battlenet "$SOJU" install
+    fi
+    [ -x "$CX_ENGINE/bin/wine" ] || fail 'Soju Wine engine is missing. Run soju doctor.'
+    [ -f "$ORIGINAL/$BN_REL" ] || fail 'Windows Battle.net is missing. Run soju install and select Battle.net.'
+    gptk_ready || fail 'Apple GPTK is missing. Complete Soju setup and run soju doctor.'
+
+    step '2/6 — Install and test StarCraft: Remastered'
+    if [ -f "$ORIGINAL/$GAME_REL" ] && [ -s "$ORIGINAL/$DB_REL" ]; then
+        printf 'Existing Windows StarCraft installation and Battle.net installation record found.\n'
+    fi
+    if [ ! -f "$ORIGINAL/$GAME_REL" ] || [ ! -s "$ORIGINAL/$DB_REL" ] ||
+       ! confirm 'Has StarCraft already been tested successfully in this Soju bottle?'; then
+        printf 'Launch Battle.net, sign in, install StarCraft: Remastered, and play a test game.\n'
+        printf 'Exit StarCraft, then fully quit Battle.net before continuing.\n'
+        confirm 'Launch Windows Battle.net now?' || fail 'Complete the game installation and rerun.'
+        if ! "$SOJU" battlenet; then
+            printf 'Battle.net returned a nonzero status; check that the game works before proceeding.\n' >&2
+        fi
+        pause 'Finish the installation/test and quit both applications.'
+    fi
+    [ -f "$ORIGINAL/$GAME_REL" ] || fail 'The Windows StarCraft executable is missing from the default Soju game location.'
+    [ -s "$ORIGINAL/$DB_REL" ] || fail 'Battle.net installation record is missing or empty.'
+    confirm 'StarCraft has been tested and all applications in the original Soju bottle are closed?' || fail 'Close the original bottle before cloning.'
+    if confirm 'Stop any leftover processes in the original Soju Battle.net bottle before cloning?'; then
+        # Soju kill is scoped to the normal Battle.net prefix; confirm before using it.
+        "$SOJU" kill
+    fi
+
+    game_ready "$ORIGINAL" || fail 'Check the original registry, game files and C: mapping before cloning.'
+}
+
+reuse=no
+if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
+    [ ! -L "$TARGET" ] && game_ready "$TARGET" || fail "Existing bottle is incomplete or linked. Back it up and move it aside before retrying: $TARGET"
+    confirm "Reuse the existing ShieldBattery bottle at $TARGET?" || fail 'Existing bottle preserved.'
+    reuse=yes
 fi
-[ -f "$ORIGINAL/$GAME_REL" ] || fail 'The Windows StarCraft executable is missing from the default Soju game location.'
-[ -s "$ORIGINAL/$DB_REL" ] || fail 'Battle.net installation record is missing or empty.'
-confirm 'StarCraft has been tested and all applications in the original Soju bottle are closed?' || fail 'Close the original bottle before cloning.'
-if confirm 'Stop any leftover processes in the original Soju Battle.net bottle before cloning?'; then
-    # Soju kill is scoped to the normal Battle.net prefix; confirm before using it.
-    "$SOJU" kill
+[ ! -L "$ENGINE" ] || fail "Unexpected runtime link: $ENGINE"
+if [ "$reuse" = yes ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+    confirm 'Install Rosetta using Apple softwareupdate?' || fail 'Rosetta is required.'
+    /usr/sbin/softwareupdate --install-rosetta
+fi
+if [ "$reuse" = no ] || ! runtime_ready; then
+    step '1/6 — Prepare Homebrew and Soju'
+    prepare_soju
+    unset SOJU_NONINTERACTIVE
+    if [ "$reuse" = yes ]; then
+        confirm 'Run Soju engine setup to restore runtime prerequisites?' || fail 'Runtime setup canceled.'
+        SOJU_PLATFORMS=engine "$SOJU" install
+    else
+        prepare_battlenet
+    fi
 fi
 
 step '3/6 — Prepare the patched Wine/DXMT launcher runtime'
-printf 'Fully quit any applications using Soju\047s alternate launcher engine before this step.\n'
-confirm 'Prepare or refresh the patched runtime using Soju\047s helper?' || fail 'The patched runtime is required.'
-bash "$HELPER"
-[ -x "$ENGINE/bin/wine" ] || fail 'Patched Wine executable is missing.'
-[ -x "$ENGINE/bin/wineserver" ] || fail 'Patched wineserver is missing.'
-[ -f "$ENGINE/lib/wine/x86_64-unix/winemac.so" ] || fail 'Patched Mac driver is missing.'
-[ -f "$ENGINE/lib/wine/x86_64-unix/winemetal.so" ] || fail 'DXMT winemetal.so is missing.'
+if runtime_ready; then
+    printf 'Reusing the existing patched runtime. See the guide for updates.\n'
+else
+    if [ -e "$ENGINE.new" ] || [ -L "$ENGINE.new" ] ||
+       { [ -e "$ENGINE" ] && [ ! -s "$ENGINE/.soju-launcher-engine" ]; }; then
+        fail "Unexpected runtime files. Inspect $ENGINE and $ENGINE.new before retrying."
+    fi
+    confirm 'Quit all Soju launchers first. Prepare the patched runtime now?' || fail 'The patched runtime is required.'
+    /bin/bash "$HELPER"
+    runtime_ready || fail "Incomplete patched runtime. Back up and move aside $ENGINE then rerun."
+fi
 
 step '4/6 — Create a separate ShieldBattery bottle'
-if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
-    [ -d "$TARGET/drive_c" ] && [ -f "$TARGET/system.reg" ] || fail "Existing path is not a usable Wine bottle: $TARGET"
-    [ -f "$TARGET/$GAME_REL" ] && [ -s "$TARGET/$DB_REL" ] || fail 'Existing ShieldBattery bottle does not contain the game and installation record. Back it up and resolve this manually.'
-    confirm 'Reuse the existing ShieldBattery bottle without cloning over it?' || fail 'Existing bottle preserved.'
-else
+if [ "$reuse" = no ]; then
     printf 'Cloning the working Battle.net bottle via APFS copy-on-write (where supported).\n'
     printf 'This can retain your Battle.net sign-in state; never share the cloned bottle.\n'
     # Stage the copy under a unique directory so an interrupted copy does not
     # masquerade as a complete ShieldBattery bottle on a subsequent run.
     STAGE="$(mktemp -d "$BASE/.shieldbattery-clone.XXXXXX")"
     trap 'if [ -n "${STAGE:-}" ]; then printf "Incomplete clone preserved at %s\n" "$STAGE" >&2; fi' EXIT
-    cp -Rc "$ORIGINAL" "$STAGE/bottle"
-    [ -f "$STAGE/bottle/$GAME_REL" ] && [ -s "$STAGE/bottle/$DB_REL" ] || fail 'Cloned bottle is incomplete.'
+    if ! cp -Rc "$ORIGINAL" "$STAGE/bottle"; then
+        confirm 'Clone failed. Try a full copy (requires space for the whole bottle)?' || fail 'Copy canceled.'
+        printf 'First incomplete copy preserved at %s\n' "$STAGE"
+        STAGE="$(mktemp -d "$BASE/.shieldbattery-copy.XXXXXX")"
+        cp -R "$ORIGINAL" "$STAGE/bottle"
+    fi
+    game_ready "$STAGE/bottle" || fail 'Cloned bottle is incomplete.'
     [ ! -e "$TARGET" ] && [ ! -L "$TARGET" ] || fail 'A ShieldBattery bottle appeared during the copy; nothing was overwritten.'
     mv "$STAGE/bottle" "$TARGET"
     rmdir "$STAGE"
@@ -169,8 +246,9 @@ find_shieldbattery() {
     # Locate the default installer layout, regardless of the Wine username.
     local candidate count=0 result=""
     for candidate in "$TARGET"/drive_c/users/*/AppData/Local/Programs/shieldbattery-app/ShieldBattery.exe; do
-        if [ -f "$candidate" ]; then result="$candidate"; count=$((count + 1)); fi
+        if [ -f "$candidate" ] && [ -s "$candidate" ]; then result="$candidate"; count=$((count + 1)); fi
     done
+    [ "$count" -le 1 ] || return 2
     if [ "$count" -eq 1 ]; then printf '%s\n' "$result"; return 0; fi
     return 1
 }
@@ -219,6 +297,7 @@ if APP_EXE="$(find_shieldbattery)"; then
     printf 'Existing ShieldBattery executable found: %s\n' "$APP_EXE"
     printf 'Skipping wineboot and the installer to preserve the existing setup.\n'
 else
+    [ "$?" -ne 2 ] || fail "Multiple ShieldBattery installations found under $TARGET/drive_c/users. Resolve before retrying."
     "$ENGINE/bin/wine" wineboot -u
     if [ -z "$INSTALLER" ]; then
         printf 'Looking for the newest ShieldBattery-setup-*.exe in Downloads and the current directory.\n'
@@ -240,7 +319,7 @@ else
     fi
     # Accept a literal ~/ prefix, without eval or shell expansion.
     case "$INSTALLER" in '~/'*) INSTALLER="$HOME/${INSTALLER:2}" ;; esac
-    [ -f "$INSTALLER" ] || fail "Installer not found: $INSTALLER"
+    [ -f "$INSTALLER" ] && [ -s "$INSTALLER" ] || fail "Installer not found: $INSTALLER"
     case "$INSTALLER" in *.[eE][xX][eE]) ;; *) fail 'Expected a Windows .exe installer.' ;; esac
     # Turn a relative installer path into an absolute path for Wine.
     case "$INSTALLER" in /*) ;; *) INSTALLER="$PWD/$INSTALLER" ;; esac
@@ -256,16 +335,11 @@ fi
 
 step '6/6 — Create the reusable launcher'
 mkdir -p "$HOME/bin"
-if [ -e "$LAUNCHER" ] || [ -L "$LAUNCHER" ]; then
-    printf 'Existing launcher preserved: %s\n' "$LAUNCHER"
-    printf 'Review it manually against the README if it targets a different runtime or bottle.\n'
-else
-    APP_REL="${APP_EXE#"$TARGET/"}"
-    # noclobber prevents overwriting a launcher created while this script runs.
-    (
-        set -o noclobber
-        {
-            cat <<'LAUNCH'
+TEMP_LAUNCHER="$(mktemp "$HOME/bin/.shieldbattery.XXXXXX")"
+trap 'unlink "$TEMP_LAUNCHER"' EXIT
+APP_REL="${APP_EXE#"$TARGET/"}"
+{
+    cat <<'LAUNCH'
 #!/bin/bash
 set -e
 export ENGINE="$HOME/.battlenet-macos/cx26-engine-launchers"
@@ -278,23 +352,32 @@ export WINEDLLOVERRIDES="winemenubuilder.exe="
 export WINEDEBUG=fixme-all
 unset CX_ACTIVE_GRAPHICS_BACKEND CX_GRAPHICS_BACKEND
 LAUNCH
-            printf 'APP_REL=%q\n' "$APP_REL"
-            cat <<'LAUNCH'
+    printf 'APP_REL=%q\n' "$APP_REL"
+    cat <<'LAUNCH'
 APP_EXE="$WINEPREFIX/$APP_REL"
 [ -x "$ENGINE/bin/wine" ] || { echo "Patched Wine runtime not found." >&2; exit 1; }
 [ -f "$APP_EXE" ] || { echo "ShieldBattery executable not found: $APP_EXE" >&2; exit 1; }
 cd "$(dirname "$APP_EXE")"
 exec "$ENGINE/bin/wine" "$APP_EXE" "$@"
 LAUNCH
-        } > "$LAUNCHER"
-    )
-    chmod +x "$LAUNCHER"
-    bash -n "$LAUNCHER"
-    printf 'Created %s\n' "$LAUNCHER"
-fi
+} > "$TEMP_LAUNCHER"
+/bin/bash -n "$TEMP_LAUNCHER"
+chmod 755 "$TEMP_LAUNCHER"
+for path in "$LAUNCHER" "$LAUNCHER-soju" "$LAUNCHER-soju-2"; do
+    if [ -f "$path" ] && [ ! -L "$path" ] && [ -x "$path" ] && cmp -s "$TEMP_LAUNCHER" "$path"; then
+        break
+    fi
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+        ln -h "$TEMP_LAUNCHER" "$path" || fail "Cannot create $path"
+        break
+    fi
+    printf 'Preserving existing path: %s\n' "$path"
+    path=""
+done
+[ -n "$path" ] || fail 'Launcher names are in use. Move one aside and rerun.'
 
 printf '\nSetup complete. No multiplayer test was performed by this script.\n'
-printf 'Launch ShieldBattery with: ~/bin/shieldbattery\n'
+printf 'Launch ShieldBattery with: %q\n' "$path"
 printf 'Sign in, verify StarCraft is detected, and complete a test match.\n'
 printf 'If asked for StarCraft\047s location, use C:\\Program Files (x86)\\StarCraft.\n'
 printf 'For troubleshooting, see README-ShieldBattery-macOS.md.\n'
