@@ -23,7 +23,8 @@ Download the Windows ShieldBattery installer from https://shieldbattery.net/.
 The newest numerically versioned ShieldBattery-setup-*.exe in Downloads or
 the current directory is selected automatically (case-insensitive).
 Use --installer to select a specific installer or another location.
-Existing ShieldBattery bottles and launchers are not overwritten.
+Choose RetinaMode on (192 DPI), off (96 DPI), or Return to keep current settings.
+Existing bottles and launchers are preserved.
 HELP
 }
 
@@ -292,13 +293,43 @@ find_latest_installer() (
     printf '%s\n' "$best_path"
 )
 
+configure_display() {
+    local choice retina dpi
+    printf 'Quit ShieldBattery and StarCraft before changing display settings.\n'
+    while true; do
+        printf 'ShieldBattery RetinaMode [on = 192 DPI, off = 96 DPI, Return = keep current]: '
+        IFS= read -r choice || fail 'No input received. Rerun in Terminal.'
+        case "$choice" in
+            [oO][nN]) retina=y; dpi=192; break ;;
+            [oO][fF][fF]) retina=n; dpi=96; break ;;
+            '') return 0 ;;
+            *) printf 'Type on or off, or press Return.\n' ;;
+        esac
+    done
+
+    # Wine reads the desktop DPI first and falls back to the hardware profile.
+    local key
+    for key in 'HKCU\Control Panel\Desktop' 'HKCC\Software\Fonts'; do
+        "$ENGINE/bin/wine" reg add "$key" /v LogPixels /t REG_DWORD /d "$dpi" /f ||
+            fail "Could not set DPI in $key. Settings may be incomplete. Rerun setup."
+    done
+    "$ENGINE/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d "$retina" /f ||
+        fail 'DPI changed but RetinaMode failed. Rerun setup.'
+    printf 'ShieldBattery RetinaMode %s (%s DPI). Restart ShieldBattery to apply.\n' "$choice" "$dpi"
+    if [ "$1" = installed ] && ! confirm 'Continue to launcher and shortcut setup?'; then
+        exit 0
+    fi
+}
+
 step '5/6 — Update the prefix and install ShieldBattery'
 if APP_EXE="$(find_shieldbattery)"; then
     printf 'Existing ShieldBattery executable found: %s\n' "$APP_EXE"
     printf 'Skipping wineboot and the installer to preserve the existing setup.\n'
+    configure_display installed
 else
     [ "$?" -ne 2 ] || fail "Multiple ShieldBattery installations found under $TARGET/drive_c/users. Resolve before retrying."
     "$ENGINE/bin/wine" wineboot -u
+    configure_display fresh
     if [ -z "$INSTALLER" ]; then
         printf 'Looking for the newest ShieldBattery-setup-*.exe in Downloads and the current directory.\n'
         if INSTALLER="$(find_latest_installer)"; then

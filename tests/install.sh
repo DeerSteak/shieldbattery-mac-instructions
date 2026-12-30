@@ -70,6 +70,11 @@ END
 cat > mock/wine <<'END'
 #!/bin/bash
 set -eu
+if [ "$1" = reg ]; then
+    [ "$WINEPREFIX" = "$HOME/.battlenet-macos/shieldbattery-bottle" ] || exit 1
+    echo "$*" >> "$HOME/registry"
+    exit 0
+fi
 echo "$1" >> "$HOME/log"
 if [[ "$1" = *12.10.0* ]]; then
     app="$WINEPREFIX/drive_c/users/Test User/AppData/Local/Programs/shieldbattery-app"
@@ -83,7 +88,7 @@ mkdir "$HOME/Desktop"
 echo keep > "$HOME/bin/shieldbattery"
 echo exe > "$HOME/Downloads/ShieldBattery-setup-12.9.0.exe"
 echo exe > 'ShieldBattery-setup-12.10.0 (1).EXE'
-printf 'y\ny\ny\ny\ny\n\ny\nn\ny\ny\n\ny\ny\n' | /bin/bash install
+printf 'y\ny\ny\ny\ny\n\ny\nn\ny\non\ny\n\ny\ny\n' | /bin/bash install
 grep -qx keep "$HOME/bin/shieldbattery"
 base="$HOME/.battlenet-macos"
 target="$base/shieldbattery-bottle"
@@ -99,13 +104,24 @@ WINEPREFIX="$target" "$HOME/Applications/Battle.net.command"
 "$HOME/Applications/ShieldBattery.command"
 mv "$base/bottle" "$base/saved"
 mv "$testbrew" "$root/saved-brew"
-printf 'y\ny\ny\n' | /bin/bash install
+printf 'y\ny\n\ny\n' | /bin/bash install
+[ "$(wc -l < "$HOME/registry")" -eq 3 ]
+printf 'y\ny\ninvalid\noff\nn\n' | /bin/bash install
+cat > expected <<'END'
+reg add HKCU\Control Panel\Desktop /v LogPixels /t REG_DWORD /d 192 /f
+reg add HKCC\Software\Fonts /v LogPixels /t REG_DWORD /d 192 /f
+reg add HKCU\Software\Wine\Mac Driver /v RetinaMode /t REG_SZ /d y /f
+reg add HKCU\Control Panel\Desktop /v LogPixels /t REG_DWORD /d 96 /f
+reg add HKCC\Software\Fonts /v LogPixels /t REG_DWORD /d 96 /f
+reg add HKCU\Software\Wine\Mac Driver /v RetinaMode /t REG_SZ /d n /f
+END
+diff -u expected "$HOME/registry"
 [ ! -e "$HOME/bin/shieldbattery-soju-2" ]
 [ "$(wc -l < "$HOME/log")" -eq 3 ]
 shortcut="$HOME/Desktop/ShieldBattery.command"
 "$shortcut"
 echo keep > "$shortcut"
-printf 'y\ny\ny\n' | /bin/bash install
+printf 'y\ny\n\ny\n' | /bin/bash install
 grep -qx keep "$shortcut"
 grep -q 'Test User/.*ShieldBattery.exe' "$HOME/log"
 cp -R "$target/drive_c/users/Test User" "$target/drive_c/users/Other"

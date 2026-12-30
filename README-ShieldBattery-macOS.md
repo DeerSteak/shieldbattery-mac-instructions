@@ -89,6 +89,10 @@ Setup reads the icon from each installed Windows executable and applies it to th
 
 Move either `.command` file to `~/Applications` for personal use or `/Applications` with appropriate permissions. Keep the launchers in `~/bin`. The shortcuts use the current user's home directory. Moving them does not install the games for other accounts. Decline the corresponding shortcut prompt on later runs to avoid another Desktop copy.
 
+**RetinaMode** applies only to the ShieldBattery bottle. Type `on` for 192 DPI or `off` for 96 DPI. Press Return to keep the current settings.
+
+To change it later, quit ShieldBattery and StarCraft, rerun `/bin/bash install-shieldbattery-macos.sh`, and confirm reuse of the existing bottle. Choose `on` or `off`, then press Return to skip launcher and shortcut setup. Relaunch ShieldBattery.
+
 You can rerun the installer script to resume setup. It preserves existing bottles and launchers, and skips ShieldBattery installation if it already finds the installed executable. It is **not** an automatic ShieldBattery updater. To update an existing client, use ShieldBattery's own update mechanism where available. The original working Battle.net bottle should remain available through `soju battlenet`.
 
 An intact ShieldBattery bottle and patched runtime can be reused without the original bottle or Homebrew. This skips runtime updates. See “After a Soju update” below. Native macOS game installs and other Wine prefixes do not satisfy the Windows game requirement.
